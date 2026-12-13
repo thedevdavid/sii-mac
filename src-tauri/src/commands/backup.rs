@@ -533,7 +533,7 @@ mod tests {
         // authoritative game marker.
         assert_eq!(
             detect_game_from_path(
-                "/Users/x/Library/Application Support/CrossOver/Bottles/Steam/drive_c/Program Files (x86)/Steam/userdata/79367054/270880/remote/profiles/4A75"
+                "/Users/x/Library/Application Support/CrossOver/Bottles/Steam/drive_c/Program Files (x86)/Steam/userdata/12345/270880/remote/profiles/4A75"
             ),
             "ats"
         );

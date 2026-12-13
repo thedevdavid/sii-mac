@@ -335,15 +335,17 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore] // requires real game save file
+    #[ignore = "requires local ATS/ETS2 save directory via SII_SAVE_DIR"]
     fn test_read_real_save() {
-        let home = std::env::var("HOME").unwrap();
-        let save_path = format!(
-            "{}/Library/Application Support/American Truck Simulator/profiles/4A75737453747265737365644F7574/save/1",
-            home
-        );
+        let save_path = match std::env::var("SII_SAVE_DIR") {
+            Ok(p) => p,
+            Err(_) => {
+                eprintln!("Skipping: set SII_SAVE_DIR=/path/to/save/1");
+                return;
+            }
+        };
         if !Path::new(&save_path).join("game.sii").exists() {
-            eprintln!("Skipping: save not found");
+            eprintln!("Skipping: save not found at {save_path}");
             return;
         }
 

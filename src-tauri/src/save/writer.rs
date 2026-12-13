@@ -125,22 +125,26 @@ fn set_indexed_fields(obj: &mut SiiObject, name: &str, value: i64) {
 pub fn update_player(save_path: &str, changes: &PlayerChanges) -> Result<(), AppError> {
     with_save_doc(save_path, |doc| {
         if let Some(money) = changes.money {
-            let bank_id = doc
+            let economy = doc
                 .find_by_class("economy")
-                .and_then(|e| e.get_token("bank"))
-                .map(|s| s.to_string());
-
-            if let Some(bank_id) = bank_id {
-                if let Some(bank) = doc.find_by_id_mut(&bank_id) {
-                    bank.set("money_account", SiiValue::Integer(money));
-                }
-            }
+                .ok_or_else(|| AppError::NotFound("Economy object not found in save".into()))?;
+            let bank_id = economy
+                .get_token("bank")
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    AppError::NotFound("Bank reference not found on economy object".into())
+                })?;
+            let bank = doc
+                .find_by_id_mut(&bank_id)
+                .ok_or_else(|| AppError::NotFound(format!("Bank not found: {bank_id}")))?;
+            bank.set("money_account", SiiValue::Integer(money));
         }
 
         if let Some(xp) = changes.experience {
-            if let Some(economy) = doc.find_by_class_mut("economy") {
-                economy.set("experience_points", SiiValue::Integer(xp));
-            }
+            let economy = doc
+                .find_by_class_mut("economy")
+                .ok_or_else(|| AppError::NotFound("Economy object not found in save".into()))?;
+            economy.set("experience_points", SiiValue::Integer(xp));
         }
 
         Ok(())
@@ -567,6 +571,91 @@ garage : garage.reno {
             Err(AppError::NotFound(msg)) => assert!(msg.contains("vehicle.does_not_exist")),
             other => panic!("expected NotFound, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_update_player_missing_economy_or_bank_returns_not_found_without_rewriting() {
+        let missing_economy = r#"SiiNunit
+{
+player : player.1 {
+ assigned_truck: null
+}
+bank : bank.1 {
+ money_account: 500000
+}
+}
+"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        write_sample_game_sii(dir, missing_economy);
+        let save_path = dir.to_string_lossy().to_string();
+
+        let err = update_player(
+            &save_path,
+            &PlayerChanges {
+                money: Some(1_000_000),
+                experience: None,
+            },
+        );
+        assert!(matches!(err, Err(AppError::NotFound(_))), "got {err:?}");
+        assert!(
+            !dir.join("game.sii.bak").exists(),
+            "missing economy must not rotate backup"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("game.sii")).unwrap(),
+            missing_economy
+        );
+
+        let err_xp = update_player(
+            &save_path,
+            &PlayerChanges {
+                money: None,
+                experience: Some(42_000),
+            },
+        );
+        assert!(
+            matches!(err_xp, Err(AppError::NotFound(_))),
+            "got {err_xp:?}"
+        );
+        assert!(!dir.join("game.sii.bak").exists());
+
+        let missing_bank = r#"SiiNunit
+{
+economy : .economy {
+ player: player.1
+ bank: bank.missing
+ experience_points: 12345
+}
+player : player.1 {
+ assigned_truck: null
+}
+}
+"#;
+        let tmp2 = tempfile::tempdir().unwrap();
+        let dir2 = tmp2.path();
+        write_sample_game_sii(dir2, missing_bank);
+        let save_path2 = dir2.to_string_lossy().to_string();
+
+        let err_bank = update_player(
+            &save_path2,
+            &PlayerChanges {
+                money: Some(1_000_000),
+                experience: Some(99_999),
+            },
+        );
+        match err_bank {
+            Err(AppError::NotFound(msg)) => assert!(msg.contains("bank.missing"), "got {msg}"),
+            other => panic!("expected NotFound for missing bank, got {other:?}"),
+        }
+        assert!(
+            !dir2.join("game.sii.bak").exists(),
+            "missing bank must not rotate backup"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir2.join("game.sii")).unwrap(),
+            missing_bank
+        );
     }
 
     #[test]

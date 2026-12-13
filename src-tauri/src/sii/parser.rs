@@ -461,15 +461,17 @@ truck : vehicle.abc {
     }
 
     #[test]
-    #[ignore] // requires real game save file
+    #[ignore = "requires local ATS/ETS2 save file via SII_ROUNDTRIP_FILE"]
     fn test_decode_real_game_sii() {
-        let home = std::env::var("HOME").unwrap();
-        let path = format!(
-            "{}/Library/Application Support/American Truck Simulator/profiles/4A75737453747265737365644F7574/save/1/game.sii",
-            home
-        );
+        let path = match std::env::var("SII_ROUNDTRIP_FILE") {
+            Ok(p) => p,
+            Err(_) => {
+                eprintln!("Skipping: set SII_ROUNDTRIP_FILE=/path/to/game.sii");
+                return;
+            }
+        };
         if !std::path::Path::new(&path).exists() {
-            eprintln!("Skipping: save file not found at {}", path);
+            eprintln!("Skipping: save file not found at {path}");
             return;
         }
 
@@ -486,7 +488,7 @@ truck : vehicle.abc {
             *class_counts.entry(&obj.class).or_insert(0) += 1;
         }
         let mut sorted: Vec<_> = class_counts.into_iter().collect();
-        sorted.sort_by(|a, b| b.1.cmp(&a.1));
+        sorted.sort_by_key(|b| std::cmp::Reverse(b.1));
 
         eprintln!("\n=== REAL GAME.SII PARSE RESULTS ===");
         eprintln!("Total objects: {}", doc.objects.len());

@@ -243,15 +243,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore] // requires real game save file
+    #[ignore = "requires local ATS/ETS2 save file via SII_ROUNDTRIP_FILE"]
     fn test_roundtrip_real_game_sii() {
-        let home = std::env::var("HOME").unwrap();
-        let path = format!(
-            "{}/Library/Application Support/American Truck Simulator/profiles/4A75737453747265737365644F7574/save/1/game.sii",
-            home
-        );
+        let path = match std::env::var("SII_ROUNDTRIP_FILE") {
+            Ok(p) => p,
+            Err(_) => {
+                eprintln!("Skipping: set SII_ROUNDTRIP_FILE=/path/to/game.sii");
+                return;
+            }
+        };
         if !std::path::Path::new(&path).exists() {
-            eprintln!("Skipping: save file not found");
+            eprintln!("Skipping: save file not found at {path}");
             return;
         }
 
@@ -284,7 +286,7 @@ mod tests {
     ///   SII_ROUNDTRIP_FILE=/path/to/game.sii.bak.original cargo test --lib \
     ///       --release -- --ignored verify_save_text_lossless --nocapture
     #[test]
-    #[ignore]
+    #[ignore = "requires local ATS/ETS2 save file via SII_ROUNDTRIP_FILE"]
     fn verify_save_text_lossless() {
         let path = match std::env::var("SII_ROUNDTRIP_FILE") {
             Ok(p) => p,
@@ -349,7 +351,7 @@ mod tests {
     ///
     /// Without the env var the test skips (no panic) so CI stays green.
     #[test]
-    #[ignore]
+    #[ignore = "requires local ATS/ETS2 save file via SII_ROUNDTRIP_FILE"]
     fn verify_save_lossless_roundtrip() {
         let path = match std::env::var("SII_ROUNDTRIP_FILE") {
             Ok(p) => p,

@@ -276,10 +276,20 @@ profile_save : .profile {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "requires local ATS/ETS2 save file via SII_ROUNDTRIP_FILE"]
     fn dump_original_xp() {
-        let path = "/Users/thedevdavid/Library/Application Support/CrossOver/Bottles/Steam/drive_c/Program Files (x86)/Steam/userdata/79367054/270880/remote/profiles/4A75737453747265737365644F75742D4E4F4D4F44/save/autosave/game_backup.sii";
-        let data = std::fs::read(path).unwrap();
+        let path = match std::env::var("SII_ROUNDTRIP_FILE") {
+            Ok(p) => p,
+            Err(_) => {
+                eprintln!("Skipping: set SII_ROUNDTRIP_FILE=/path/to/game.sii");
+                return;
+            }
+        };
+        if !std::path::Path::new(&path).exists() {
+            eprintln!("Skipping: save file not found at {path}");
+            return;
+        }
+        let data = std::fs::read(&path).unwrap();
         let text = crate::sii::decode_sii_file(&data).unwrap();
         for line in text.lines() {
             let lt = line.trim();
