@@ -55,17 +55,14 @@ pub fn find_profile_sii(profile_path: &Path) -> Option<PathBuf> {
     direct.exists().then_some(direct)
 }
 
-/// Extract all rich profile fields from decoded profile.sii text.
-pub fn extract_all_profile_fields(text: &str) -> ProfileFields {
-    // Parse failures are treated as "no fields" rather than an error because
-    // this path feeds the profile list UI — we want the list to render even
-    // if one profile's .sii is weird. The error is already logged upstream.
-    let Ok(doc) = parse_siin(text) else {
-        return ProfileFields::default();
-    };
-    let Some(obj) = doc.objects.first() else {
-        return ProfileFields::default();
-    };
+/// Parse and extract all rich profile fields from decoded profile.sii text,
+/// returning `AppError::SiiDecode` if the text cannot be parsed as SIIN.
+pub fn extract_all_profile_fields(text: &str) -> Result<ProfileFields, AppError> {
+    let doc = parse_siin(text).map_err(AppError::SiiDecode)?;
+    let obj = doc
+        .objects
+        .first()
+        .ok_or_else(|| AppError::SiiDecode("profile.sii has no objects".into()))?;
 
     let company_name = obj.get_string("company_name").map(str::to_string);
     let experience_points = obj.get_int("experience_points").and_then(i64_as_u64);
@@ -102,7 +99,7 @@ pub fn extract_all_profile_fields(text: &str) -> ProfileFields {
         .and_then(|n| u32::try_from(n).ok());
     let active_mods = extract_active_mods_from_obj(obj);
 
-    ProfileFields {
+    Ok(ProfileFields {
         company_name,
         experience_points,
         money,
@@ -120,7 +117,7 @@ pub fn extract_all_profile_fields(text: &str) -> ProfileFields {
         version,
         customization,
         active_mods,
-    }
+    })
 }
 
 fn i64_as_u64(n: i64) -> Option<u64> {
@@ -196,7 +193,7 @@ pub(crate) fn extract_active_mods_from_obj(obj: &SiiObject) -> Vec<ModEntry> {
 /// `creation_time` and `save_time` are stored as RFC 3339 strings (converted
 /// from the raw Unix-seconds values in the file) so every timestamp crossing
 /// the IPC boundary uses one format.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct ProfileFields {
     pub company_name: Option<String>,
     pub experience_points: Option<u64>,
@@ -243,7 +240,7 @@ profile_save : .profile {
 
     #[test]
     fn test_extract_all_profile_fields() {
-        let f = extract_all_profile_fields(SAMPLE);
+        let f = extract_all_profile_fields(SAMPLE).unwrap();
         assert_eq!(f.company_name.as_deref(), Some("My Company"));
         assert_eq!(f.money, Some(50000));
         assert_eq!(f.experience_points, Some(12345));
@@ -254,7 +251,7 @@ profile_save : .profile {
 
     #[test]
     fn test_cached_stats_partial_array() {
-        let f = extract_all_profile_fields(SAMPLE);
+        let f = extract_all_profile_fields(SAMPLE).unwrap();
         let stats = f.cached_stats.expect("cached_stats should be Some");
         assert_eq!(stats.len(), CACHED_STATS_LEN);
         assert_eq!(&stats[..3], &[100, 200, 300]);
@@ -268,7 +265,7 @@ profile_save : .profile {
         // active_mods[N-1] is the TOP / highest priority.
         // Our reader returns display order — top first — so the SAMPLE's
         // active_mods[1]="mod_two" (top of UI) comes first in the Vec.
-        let f = extract_all_profile_fields(SAMPLE);
+        let f = extract_all_profile_fields(SAMPLE).unwrap();
         assert_eq!(f.active_mods.len(), 2);
         assert_eq!(f.active_mods[0].id, "mod_two");
         assert_eq!(f.active_mods[0].display_name, "Mod Two");
@@ -301,9 +298,8 @@ profile_save : .profile {
     }
 
     #[test]
-    fn test_empty_on_parse_failure() {
-        let f = extract_all_profile_fields("not a valid sii file");
-        assert!(f.company_name.is_none());
-        assert!(f.active_mods.is_empty());
+    fn test_error_on_parse_failure() {
+        let err = extract_all_profile_fields("not a valid sii file").unwrap_err();
+        assert!(matches!(err, AppError::SiiDecode(_)));
     }
 }

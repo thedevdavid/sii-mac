@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::AppError;
 use crate::profile::metadata::{
-    extract_all_profile_fields, read_decoded_profile_text, read_profile_metadata,
+    extract_all_profile_fields, read_decoded_profile_text, read_profile_metadata, ProfileFields,
     ProfileSummaryFields,
 };
 use crate::profile::models::{ProfileDetail, ProfileSummary, SaveSummary};
@@ -211,11 +211,15 @@ pub fn get_profile_detail(profile_path: &str) -> Result<ProfileDetail, AppError>
     let saves = list_saves_in_profile(path)?;
     let save_count = saves.len();
     let last_modified = utils::format_modified_time(path);
-    let decoded_text = read_decoded_profile_text(path).ok();
-    let fields = decoded_text
-        .as_ref()
-        .map(|text| extract_all_profile_fields(text))
-        .unwrap_or_default();
+    let decoded_text = match read_decoded_profile_text(path) {
+        Ok(text) => Some(text),
+        Err(AppError::NotFound(_)) => None,
+        Err(err) => return Err(err),
+    };
+    let fields = match decoded_text.as_deref() {
+        Some(text) => extract_all_profile_fields(text)?,
+        None => ProfileFields::default(),
+    };
 
     Ok(ProfileDetail {
         name: profile_name,
@@ -513,5 +517,61 @@ mod tests {
                 "real target must not be deleted through symlink"
             );
         }
+    }
+
+    #[test]
+    fn test_get_profile_detail_allows_missing_profile_sii() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile_dir = tmp.path().join("54657374");
+        fs::create_dir_all(&profile_dir).unwrap();
+
+        let detail = get_profile_detail(profile_dir.to_str().unwrap()).unwrap();
+        assert_eq!(detail.name, "Test");
+        assert!(detail.raw_profile_text.is_none());
+        assert!(detail.company_name.is_none());
+    }
+
+    #[test]
+    fn test_get_profile_detail_propagates_corrupt_profile_sii_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile_dir = tmp.path().join("54657374");
+        fs::create_dir_all(&profile_dir).unwrap();
+
+        // Corrupt binary/encrypted payload (invalid ScsC header/body).
+        fs::write(profile_dir.join("profile.sii"), b"ScsC\x00\x01\x02\x03bad").unwrap();
+        let err = get_profile_detail(profile_dir.to_str().unwrap()).unwrap_err();
+        assert!(
+            matches!(err, AppError::SiiDecode(_)),
+            "expected SiiDecode for corrupt ScsC, got {err:?}"
+        );
+
+        // Corrupt plaintext payload that fails SIIN parsing.
+        fs::write(
+            profile_dir.join("profile.sii"),
+            b"SiiNunit\n{\nprofile_save : .profile {\n  unterminated\n",
+        )
+        .unwrap();
+        let err = get_profile_detail(profile_dir.to_str().unwrap()).unwrap_err();
+        assert!(
+            matches!(err, AppError::SiiDecode(_)),
+            "expected SiiDecode for malformed SIIN, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn test_get_profile_detail_parses_valid_profile_sii() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile_dir = tmp.path().join("54657374");
+        fs::create_dir_all(&profile_dir).unwrap();
+        fs::write(
+            profile_dir.join("profile.sii"),
+            "SiiNunit\n{\nprofile_save : .profile {\n company_name: \"Acme Hauling\"\n money_account: 25000\n}\n}\n",
+        )
+        .unwrap();
+
+        let detail = get_profile_detail(profile_dir.to_str().unwrap()).unwrap();
+        assert_eq!(detail.company_name.as_deref(), Some("Acme Hauling"));
+        assert_eq!(detail.money, Some(25000));
+        assert!(detail.raw_profile_text.is_some());
     }
 }

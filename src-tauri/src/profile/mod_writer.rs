@@ -30,6 +30,18 @@ pub fn set_active_mods(profile_path: &str, entries: &[ModEntry]) -> Result<(), A
 /// (file stem) or a full filename. Workshop mods live under Steam's directories
 /// and are explicitly not handled here — they must be unsubscribed via Steam.
 pub fn delete_local_mod(base_path: &str, mod_id: &str) -> Result<(), AppError> {
+    if mod_id.is_empty()
+        || mod_id == "."
+        || mod_id == ".."
+        || mod_id.contains('/')
+        || mod_id.contains('\\')
+        || mod_id.contains('\0')
+    {
+        return Err(AppError::InvalidPath(format!(
+            "Invalid local mod identifier: '{mod_id}'"
+        )));
+    }
+
     if mod_id.starts_with("mod_workshop_package.") {
         return Err(AppError::InvalidPath(
             "Workshop mods cannot be deleted from the filesystem — unsubscribe in Steam instead"
@@ -44,6 +56,7 @@ pub fn delete_local_mod(base_path: &str, mod_id: &str) -> Result<(), AppError> {
             mod_dir.display()
         )));
     }
+    let canonical_root = mod_dir.canonicalize()?;
 
     // Try the exact name first, then the .scs variant, then a directory.
     let candidates = [
@@ -52,20 +65,28 @@ pub fn delete_local_mod(base_path: &str, mod_id: &str) -> Result<(), AppError> {
     ];
 
     for candidate in &candidates {
-        if !candidate.exists() {
-            continue;
+        let metadata = match fs::symlink_metadata(candidate) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err.into()),
+        };
+
+        if metadata.file_type().is_symlink() {
+            return Err(AppError::InvalidPath(
+                "Refusing to delete symlinked mod entry".into(),
+            ));
         }
-        // Safety: candidate must stay inside mod_dir (no traversal via symlinks
-        // or crafted ids).
+
+        // Safety: candidate must stay strictly inside mod_dir (never mod_dir
+        // itself and never outside via symlinks or crafted ids).
         let canonical_target = candidate.canonicalize()?;
-        let canonical_root = mod_dir.canonicalize()?;
-        if !canonical_target.starts_with(&canonical_root) {
+        if canonical_target == canonical_root || !canonical_target.starts_with(&canonical_root) {
             return Err(AppError::InvalidPath(
                 "Refusing to delete path outside mod directory".into(),
             ));
         }
 
-        if candidate.is_dir() {
+        if metadata.is_dir() {
             fs::remove_dir_all(candidate)?;
         } else {
             fs::remove_file(candidate)?;
@@ -326,6 +347,70 @@ profile_save : .profile {
     fn test_delete_local_mod_rejects_workshop_ids() {
         let result = delete_local_mod("/tmp", "mod_workshop_package.123");
         assert!(matches!(result, Err(AppError::InvalidPath(_))));
+    }
+
+    #[test]
+    fn test_delete_local_mod_rejects_empty_dot_dotdot_and_separators() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mod_dir = tmp.path().join("mod");
+        fs::create_dir_all(&mod_dir).unwrap();
+        let keep = mod_dir.join("keep.scs");
+        fs::write(&keep, b"mod-bytes").unwrap();
+        let base = tmp.path().to_str().unwrap();
+
+        for bad_id in ["", ".", "..", "sub/mod", "sub\\mod", "../outside"] {
+            let result = delete_local_mod(base, bad_id);
+            assert!(
+                matches!(result, Err(AppError::InvalidPath(_))),
+                "expected InvalidPath for mod_id={bad_id:?}, got {result:?}"
+            );
+            assert!(mod_dir.is_dir(), "mod/ directory must not be deleted");
+            assert!(keep.is_file(), "existing mod file must remain intact");
+        }
+    }
+
+    #[test]
+    fn test_delete_local_mod_rejects_symlinks() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            let tmp = tempfile::tempdir().unwrap();
+            let mod_dir = tmp.path().join("mod");
+            fs::create_dir_all(&mod_dir).unwrap();
+            let outside = tmp.path().join("outside.scs");
+            fs::write(&outside, b"do-not-delete").unwrap();
+            let link = mod_dir.join("linked_mod.scs");
+            symlink(&outside, &link).unwrap();
+
+            let result = delete_local_mod(tmp.path().to_str().unwrap(), "linked_mod");
+            assert!(matches!(result, Err(AppError::InvalidPath(_))));
+            assert!(outside.is_file(), "symlink target must not be deleted");
+            assert!(
+                fs::symlink_metadata(&link).is_ok(),
+                "symlink itself must not be deleted"
+            );
+        }
+    }
+
+    #[test]
+    fn test_delete_local_mod_removes_valid_file_and_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mod_dir = tmp.path().join("mod");
+        fs::create_dir_all(&mod_dir).unwrap();
+        let scs = mod_dir.join("my_truck.scs");
+        fs::write(&scs, b"scs").unwrap();
+        let folder = mod_dir.join("unpacked_mod");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("manifest.sii"), b"SiiNunit {}").unwrap();
+        let base = tmp.path().to_str().unwrap();
+
+        delete_local_mod(base, "my_truck").unwrap();
+        assert!(!scs.exists());
+
+        delete_local_mod(base, "unpacked_mod").unwrap();
+        assert!(!folder.exists());
+        assert!(mod_dir.is_dir());
     }
 
     #[test]

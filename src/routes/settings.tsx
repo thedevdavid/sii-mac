@@ -40,6 +40,10 @@ export const Route = createFileRoute("/settings")({
 });
 
 const IS_MACOS = platform() === "macos";
+// Auto-updates require a signing pubkey in src-tauri/tauri.conf.json and signed
+// latest.json manifests published by release.yml. Keep the interactive updater
+// disabled until release signing is wired end-to-end.
+const AUTO_UPDATER_ENABLED = false;
 
 function SettingsPage() {
   const { selectedInstallation } = useProfileState();
@@ -327,43 +331,55 @@ function SettingsPage() {
           <ItemGroup>
             <Item variant="outline">
               <ItemContent>
-                <ItemTitle>Check for Updates</ItemTitle>
+                <ItemTitle>
+                  {AUTO_UPDATER_ENABLED ? "Check for Updates" : "Application Version"}
+                </ItemTitle>
                 <ItemDescription>
                   {appVersion ? `Current version: v${appVersion}` : "Loading version…"}
+                  {!AUTO_UPDATER_ENABLED &&
+                    " · Automatic updates are unavailable in this build."}
                 </ItemDescription>
               </ItemContent>
-              <ItemActions>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={isPending}
-                  onClick={() => {
-                    startTransition(async () => {
-                      try {
-                        const update = await check();
-                        if (update) {
-                          toast.success(`Update available: v${update.version}`, {
-                            action: {
-                              label: "Install",
-                              onClick: async () => {
-                                await update.downloadAndInstall();
-                                await relaunch();
+              {AUTO_UPDATER_ENABLED && (
+                <ItemActions>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isPending}
+                    onClick={() => {
+                      startTransition(async () => {
+                        try {
+                          const update = await check();
+                          if (update) {
+                            toast.success(`Update available: v${update.version}`, {
+                              action: {
+                                label: "Install",
+                                onClick: () => {
+                                  void (async () => {
+                                    try {
+                                      await update.downloadAndInstall();
+                                      await relaunch();
+                                    } catch (err) {
+                                      toast.error(`Update install failed: ${formatError(err)}`);
+                                    }
+                                  })();
+                                },
                               },
-                            },
-                          });
-                        } else {
-                          toast.success("You're on the latest version");
+                            });
+                          } else {
+                            toast.success("You're on the latest version");
+                          }
+                        } catch (err) {
+                          toast.error(`Update check failed: ${formatError(err)}`);
                         }
-                      } catch (err) {
-                        toast.error(`Update check failed: ${formatError(err)}`);
-                      }
-                    });
-                  }}
-                >
-                  <IconRefresh className="size-3.5" />
-                  Check Now
-                </Button>
-              </ItemActions>
+                      });
+                    }}
+                  >
+                    <IconRefresh className="size-3.5" />
+                    Check Now
+                  </Button>
+                </ItemActions>
+              )}
             </Item>
           </ItemGroup>
         </div>

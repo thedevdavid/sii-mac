@@ -57,6 +57,9 @@ jobs:
       - name: Type check
         run: bun run type-check
 
+      - name: Frontend tests
+        run: bun run test
+
       - name: Rust format check
         run: bun run rust:format:check
 
