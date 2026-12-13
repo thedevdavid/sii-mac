@@ -12,6 +12,7 @@
 //!
 //! Callers then iterate and pick whichever roots actually exist on disk.
 
+#[cfg(target_os = "macos")]
 use std::fs;
 use std::path::{Path, PathBuf};
 

@@ -123,6 +123,10 @@ fn set_indexed_fields(obj: &mut SiiObject, name: &str, value: i64) {
 // --- Public edit functions ---
 
 pub fn update_player(save_path: &str, changes: &PlayerChanges) -> Result<(), AppError> {
+    if changes.money.is_none() && changes.experience.is_none() {
+        return Ok(());
+    }
+
     with_save_doc(save_path, |doc| {
         if let Some(money) = changes.money {
             let economy = doc
@@ -656,6 +660,46 @@ player : player.1 {
             std::fs::read_to_string(dir2.join("game.sii")).unwrap(),
             missing_bank
         );
+
+        let missing_bank_field = r#"SiiNunit
+{
+economy : .economy {
+ player: player.1
+ experience_points: 12345
+}
+player : player.1 {
+ assigned_truck: null
+}
+}
+"#;
+        let tmp3 = tempfile::tempdir().unwrap();
+        let dir3 = tmp3.path();
+        write_sample_game_sii(dir3, missing_bank_field);
+        let save_path3 = dir3.to_string_lossy().to_string();
+
+        let err_field = update_player(
+            &save_path3,
+            &PlayerChanges {
+                money: Some(500),
+                experience: None,
+            },
+        );
+        assert!(
+            matches!(err_field, Err(AppError::NotFound(_))),
+            "expected NotFound for missing bank field, got {err_field:?}"
+        );
+        assert!(!dir3.join("game.sii.bak").exists());
+
+        // Empty patch must be a clean no-op without rotating backups.
+        update_player(
+            &save_path3,
+            &PlayerChanges {
+                money: None,
+                experience: None,
+            },
+        )
+        .unwrap();
+        assert!(!dir3.join("game.sii.bak").exists());
     }
 
     #[test]
